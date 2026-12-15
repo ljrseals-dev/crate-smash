@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Crate Smash</title>
+<meta name="claude:search" content="Crate Smash is a 3D physics game. Tap or click to hurl a heavy ball at a pyramid of crates and knock down as many as you can in five shots. Works on touch and mouse. Similar to Angry Birds style destruction games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#1a1020;--fg:#fff3e8;--ac:#ff8a3d}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;justify-content:space-between;padding:12px 16px;font-weight:700;font-size:18px;pointer-events:none}
+#msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(26,16,32,.82);text-align:center;gap:12px;padding:24px}
+#msg h1{margin:0;font-size:36px;color:var(--ac)}
+button{font:inherit;font-weight:700;padding:12px 28px;border:0;border-radius:24px;background:var(--ac);color:#321;cursor:pointer}
+</style></head><body>
+<div id="hud"><span id="shots">Shots 5</span><span id="score">Crates 0/30</span></div>
+<div id="msg"><h1>CRATE SMASH</h1><p>Tap or click where you want to throw the ball. Topple all 30 crates in 5 shots.</p><button id="go">Loading…</button></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script type="module">
+const RAPIER=(await import('https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.12.0/+esm')).default;
+await RAPIER.init();
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x1a1020);scene.fog=new THREE.Fog(0x1a1020,25,70);
+const cam=new THREE.PerspectiveCamera(55,1,.1,100);cam.position.set(0,6,15);cam.lookAt(0,3,-6);
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;document.body.prepend(ren.domElement);
+const sun=new THREE.DirectionalLight(0xfff0e0,1.1);sun.position.set(8,20,10);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-15,right:15,top:15,bottom:-15});
+scene.add(sun,new THREE.HemisphereLight(0xffccaa,0x302040,.7));
+const world=new RAPIER.World({x:0,y:-20,z:0});
+const gm=new THREE.Mesh(new THREE.BoxGeometry(60,1,60),new THREE.MeshStandardMaterial({color:0x3a2a4a}));gm.position.y=-.5;gm.receiveShadow=true;scene.add(gm);
+world.createCollider(RAPIER.ColliderDesc.cuboid(30,.5,30).setTranslation(0,-.5,0).setFriction(.8));
+// crate texture generated in code
+const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');
+g.fillStyle='#c98a4b';g.fillRect(0,0,64,64);g.strokeStyle='#6b4423';g.lineWidth=6;g.strokeRect(3,3,58,58);g.beginPath();g.moveTo(3,3);g.lineTo(61,61);g.moveTo(61,3);g.lineTo(3,61);g.stroke();
+const cm=new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(c),roughness:.8}),cg=new THREE.BoxGeometry(1,1,1);
+const crates=[];
+for(let i=0;i<5;i++)for(let j=0;j<5-i;j++)for(let d=0;d<2;d++){
+  const x=(j-(4-i)/2)*1.05,y=.5+i*1.01,z=-8-d*1.05;
+  const b=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x,y,z).setCanSleep(true));
+  world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.5,.5).setFriction(.7).setDensity(.6),b);
+  const m=new THREE.Mesh(cg,cm);m.castShadow=m.receiveShadow=true;scene.add(m);crates.push({b,m,x,y,z});
+}
+const ballMat=new THREE.MeshStandardMaterial({color:0xff8a3d,metalness:.4,roughness:.3});
+let balls=[],shots=5,over=true,locked=false;
+const down=()=>crates.filter(o=>{const p=o.b.translation();return p.y<o.y-.4||Math.hypot(p.x-o.x,p.z-o.z)>1.6}).length;
+const G=window.__game={get shots(){return shots},get down(){return down()},get over(){return over}};
+function hud(){$('shots').textContent='Shots '+shots;$('score').textContent=`Crates ${down()}/30`}
+function reset(){crates.forEach(o=>{o.b.setTranslation({x:o.x,y:o.y,z:o.z},true);o.b.setRotation({x:0,y:0,z:0,w:1},true);o.b.setLinvel({x:0,y:0,z:0},true);o.b.setAngvel({x:0,y:0,z:0},true)});
+  balls.forEach(b=>{world.removeRigidBody(b.b);scene.remove(b.m)});balls=[];shots=5;over=false;locked=false;$('msg').style.display='none';hud()}
+$('go').onclick=reset;$('go').textContent='Play';
+const ray=new THREE.Raycaster(),plane=new THREE.Plane(new THREE.Vector3(0,0,1),8);
+function fire(cx,cy){
+  if(over||locked||shots<=0)return;
+  ray.setFromCamera(new THREE.Vector2(cx/innerWidth*2-1,-(cy/innerHeight)*2+1),cam);
+  const t=new THREE.Vector3();if(!ray.ray.intersectPlane(plane,t))return;
+  const s=new THREE.Vector3(0,1,11),d=t.sub(s).normalize();
+  const b=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(s.x,s.y,s.z).setCcdEnabled(true).setLinvel(d.x*30,d.y*30+3,d.z*30));
+  world.createCollider(RAPIER.ColliderDesc.ball(.6).setDensity(4).setRestitution(.1),b);
+  const m=new THREE.Mesh(new THREE.SphereGeometry(.6,24,16),ballMat);m.castShadow=true;scene.add(m);balls.push({b,m});
+  shots--;locked=true;hud();
+  setTimeout(()=>{locked=false;hud();const n=down();
+    if(n===30||shots===0){over=true;$('msg').style.display='flex';$('msg').querySelector('h1').textContent=n===30?'PERFECT':'GAME OVER';$('msg').querySelector('p').textContent=`You toppled ${n}/30 crates`;$('go').textContent='Play again'}},3500);
+}
+ren.domElement.addEventListener('pointerdown',e=>fire(e.clientX,e.clientY));
+function resize(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=innerWidth<innerHeight?75:55;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+const clock=new THREE.Clock();
+(function loop(){requestAnimationFrame(loop);
+  world.timestep=Math.min(clock.getDelta(),.033);world.step();
+  crates.forEach(o=>{const p=o.b.translation(),q=o.b.rotation();o.m.position.set(p.x,p.y,p.z);o.m.quaternion.set(q.x,q.y,q.z,q.w)});
+  balls.forEach(o=>{const p=o.b.translation();o.m.position.set(p.x,p.y,p.z)});
+  if(!over)hud();
+  ren.render(scene,cam);
+})();
+</script></body></html>
